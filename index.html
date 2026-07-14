@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>砖了个砖</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== Start Screen ===== -->
+<div id="start-screen" class="screen active">
+  <div class="start-content">
+    <h1>砖了个砖</h1>
+    <p class="subtitle">点击匹配 · 滑动消除 · 全部清空</p>
+    <div class="emoji-row">🧱🍎🍌🍇🍊🍓🧱</div>
+    <div class="diff-btns">
+      <button class="diff-btn easy" data-diff="easy">
+        <span class="mode-name">🌟 简单模式</span>
+        <span class="mode-desc">5 × 5 砖块 · 轻松入门</span>
+      </button>
+      <button class="diff-btn hard" data-diff="hard">
+        <span class="mode-name">🔥 困难模式</span>
+        <span class="mode-desc">10 × 14 砖块 · 终极挑战</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Game Screen ===== -->
+<div id="game-screen" class="screen">
+  <div class="game-header">
+    <div class="header-row">
+      <span class="stat-item">🏆 分数: <span id="score-val">0</span></span>
+      <span class="stat-item">🧱 剩余: <span id="remain-val">0</span></span>
+      <span class="stat-item">🔥 连击: <span id="combo-val">0</span></span>
+    </div>
+    <div class="header-row">
+      <button class="header-btn" id="back-btn">← 返回</button>
+      <span class="stat-item" style="font-size:0.85rem;color:#888;" id="diff-label"></span>
+      <button class="header-btn accent" id="shuffle-btn">🔀 洗牌</button>
+    </div>
+  </div>
+  <div id="board-area">
+    <div id="board"></div>
+  </div>
+</div>
+
+<!-- ===== Win Modal ===== -->
+<div id="win-modal" class="modal">
+  <div class="modal-content">
+    <h2>🎉 恭喜过关!</h2>
+    <div class="stars">⭐⭐⭐</div>
+    <p class="stat-line">最终得分: <span id="final-score">0</span></p>
+    <p class="stat-line">最高连击: <span id="final-combo">0</span></p>
+    <button class="modal-btn" id="replay-btn">🔄 再来一局</button>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
