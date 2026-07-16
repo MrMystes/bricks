@@ -9,9 +9,8 @@
   };
   const HINT_DURATION = 2000;
   const LONG_PRESS_MS = 500;
-  const MOVE_THRESHOLD = 10;
+  const MOVE_THRESHOLD = 3;
   const MAX_CASCADE = 30;
-  const GAP = 2;
 
   // ===== STATE =====
   let board = [];
@@ -26,7 +25,6 @@
   let combo = 0;
   let maxCombo = 0;
   let brickCount = 0;
-  let cellSize = 0;
   let nextId = 0;
   let touchStartPos = null;
   let touchStartTime = 0;
@@ -36,18 +34,22 @@
   let dragDirection = null;     // 'horizontal' | 'vertical'
   let dragStartDir = null;      // Locked: 'left'|'right'|'up'|'down'
   let dragOriginalBoard = null; // Deep copy of board at drag start
-  let dragAppliedShift = 0;     // Net shifts applied from original
-  let dragMaxForward = 0;       // Max shifts possible
+  let dragAppliedShift = 0;     // Integer shifts applied from original
+  let dragAppliedFrac = 0;      // Fractional part of last shift (for smoothness)
+  let dragMaxForward = 0;       // Max shifts possible in drag direction
+  let dragMaxBackward = 0;      // Max shifts possible in opposite direction
+  let dragMovableOrigKeys = null; // Array of {row,col} for bricks in the drag block
 
   // ===== DOM REFS =====
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => document.querySelectorAll(sel);
 
-  let boardEl, boardAreaEl, scoreEl, remainEl, comboEl, diffLabelEl;
+  let canvasEl, boardAreaEl, scoreEl, remainEl, comboEl, diffLabelEl;
   let winModal, finalScoreEl, finalComboEl;
+  let renderer; // CanvasRenderer instance
 
   function cacheDom() {
-    boardEl       = $('#board');
+    canvasEl     = $('#game-canvas');
     boardAreaEl   = $('#board-area');
     scoreEl       = $('#score-val');
     remainEl      = $('#remain-val');
@@ -60,7 +62,6 @@
 
   // ===== UTILITY =====
   function randInt(max) { return Math.floor(Math.random() * max); }
-  function randItem(arr) { return arr[randInt(arr.length)]; }
 
   function shuffle(arr) {
     const a = [...arr];
@@ -69,6 +70,10 @@
       [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
+  }
+
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   // ===== BOARD GENERATION =====
@@ -168,9 +173,6 @@
         if (found) break;
       }
     }
-
-    // If one odd type remains (total bricks could be odd due to empty cells)
-    // That may be OK if total bricks is odd, but we prefer all-even for gameplay
   }
 
   function fixRemainingOddCounts() {
@@ -186,7 +188,6 @@
     // change one brick of that type to the most-abundant even-count type
     if (oddTypes.length === 1) {
       const oddType = oddTypes[0];
-      // Find the type with the highest even count
       let maxEvenType = 0;
       let maxEvenCount = 0;
       counts.forEach((cnt, i) => {
@@ -195,7 +196,6 @@
           maxEvenType = i;
         }
       });
-      // Change one brick from oddType to maxEvenType
       for (let r = 0; r < rows; r++) {
         let found = false;
         for (let c = 0; c < cols; c++) {
@@ -220,95 +220,17 @@
       if (board[r][c] === null) continue;
 
       // Avoid breaking guaranteed adjacent pairs
-      // Check if removing this brick would leave its neighbor stranded
-      // Simple heuristic: don't punch cells adjacent to guaranteed pairs
       board[r][c] = null;
       punched++;
     }
   }
 
-  // ===== RENDERING =====
-  function calcCellSize() {
-    const areaRect = boardAreaEl.getBoundingClientRect();
-    const availW = areaRect.width - 16;
-    const availH = areaRect.height - 16;
-    const exactW = availW / cols;
-    const exactH = availH / rows;
-    cellSize = Math.floor(Math.min(exactW, exactH));
-    // Clamp
-    cellSize = Math.max(26, Math.min(60, cellSize));
-  }
-
+  // ===== RENDERING (Canvas) =====
   function renderBoard() {
-    calcCellSize();
-    const boardW = cellSize * cols;
-    const boardH = cellSize * rows;
-
-    boardEl.style.width  = boardW + 'px';
-    boardEl.style.height = boardH + 'px';
-    boardEl.innerHTML = '';
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const brick = board[r][c];
-        if (!brick) continue;
-        const el = createBrickEl(brick, r, c);
-        boardEl.appendChild(el);
-      }
-    }
+    renderer.setBoard(board, rows, cols);
+    renderer.resize();
+    renderer.render();
     updateUI();
-  }
-
-  function createBrickEl(brick, r, c) {
-    const el = document.createElement('div');
-    el.className = `brick t${brick.type}`;
-    el.dataset.id = brick.id;
-    el.dataset.row = r;
-    el.dataset.col = c;
-    el.dataset.type = brick.type;
-    el.textContent = FRUITS[brick.type];
-
-    const size = cellSize - GAP;
-    const top  = r * cellSize + GAP / 2;
-    const left = c * cellSize + GAP / 2;
-
-    el.style.width  = size + 'px';
-    el.style.height = size + 'px';
-    el.style.top    = top + 'px';
-    el.style.left   = left + 'px';
-    el.style.fontSize = Math.max(10, size * 0.55) + 'px';
-    el.style.lineHeight = size + 'px';
-
-    // Selection highlight
-    if (selected && selected.row === r && selected.col === c) {
-      el.classList.add('selected');
-    }
-
-    return el;
-  }
-
-  function getBrickEl(row, col) {
-    const brick = board[row][col];
-    if (!brick) return null;
-    return boardEl.querySelector(`.brick[data-id="${brick.id}"]`);
-  }
-
-  function getBrickElById(id) {
-    return boardEl.querySelector(`.brick[data-id="${id}"]`);
-  }
-
-  function updateBrickPosition(brick, newRow, newCol) {
-    const el = getBrickElById(brick.id);
-    if (!el) return;
-    el.dataset.row = newRow;
-    el.dataset.col = newCol;
-    const size = cellSize - GAP;
-    el.style.top  = (newRow * cellSize + GAP / 2) + 'px';
-    el.style.left = (newCol * cellSize + GAP / 2) + 'px';
-    el.style.width  = size + 'px';
-    el.style.height = size + 'px';
-    el.style.fontSize = Math.max(10, size * 0.55) + 'px';
-    el.style.lineHeight = size + 'px';
   }
 
   function updateUI() {
@@ -351,7 +273,7 @@
   function findAllMatches() {
     const marks = new Set();
 
-    // Scan rows
+    // Scan rows first (horizontal priority)
     for (let r = 0; r < rows; r++) {
       const cells = [];
       for (let c = 0; c < cols; c++) {
@@ -369,7 +291,7 @@
       }
     }
 
-    // Scan columns
+    // Scan columns — skip bricks already matched horizontally (L-shape priority)
     for (let c = 0; c < cols; c++) {
       const cells = [];
       for (let r = 0; r < rows; r++) {
@@ -377,9 +299,12 @@
       }
       let i = 0;
       while (i < cells.length - 1) {
-        if (cells[i].type === cells[i + 1].type) {
-          marks.add(`${cells[i].row},${cells[i].col}`);
-          marks.add(`${cells[i + 1].row},${cells[i + 1].col}`);
+        const key1 = `${cells[i].row},${cells[i].col}`;
+        const key2 = `${cells[i + 1].row},${cells[i + 1].col}`;
+        // Only match if neither brick is already marked (no 3-way elimination)
+        if (cells[i].type === cells[i + 1].type && !marks.has(key1) && !marks.has(key2)) {
+          marks.add(key1);
+          marks.add(key2);
           i += 2;
         } else {
           i += 1;
@@ -393,7 +318,7 @@
     });
   }
 
-  // ===== ELIMINATION =====
+  // ===== ELIMINATION (Canvas animations) =====
   function performMatch(r1, c1, r2, c2) {
     if (isAnimating) return;
     isAnimating = true;
@@ -417,47 +342,25 @@
       }
     }
 
-    let completed = 0;
-    const total = deduped.length;
-
-    if (total === 0) {
+    if (deduped.length === 0) {
       if (callback) callback();
       return;
     }
 
-    deduped.forEach(({ row, col }) => {
-      const el = getBrickEl(row, col);
-      if (el) {
-        el.classList.add('eliminating');
-        el.addEventListener('animationend', function handler() {
-          el.removeEventListener('animationend', handler);
-          el.remove(); // Remove from DOM
-          completed++;
-          if (completed >= total) {
-            // Remove from data model
-            deduped.forEach(({ row: r, col: c }) => {
-              board[r][c] = null;
-            });
-            brickCount -= total;
-            updateUI();
-            if (callback) callback();
-          }
+    // Keep bricks in board data during animation — renderer handles the visuals.
+    // Remove them only after the animation completes.
+    renderer.addAnimation({
+      type: 'eliminate',
+      cells: deduped,
+      duration: 350,
+      onComplete: () => {
+        // Remove bricks from board data after animation finishes
+        deduped.forEach(({ row, col }) => {
+          board[row][col] = null;
         });
-      } else {
-        // Element not in DOM (edge case) — clean up data and re-count
-        completed++;
-        if (completed >= total) {
-          deduped.forEach(({ row: r, col: c }) => {
-            if (board[r]?.[c]) board[r][c] = null;
-          });
-          // Re-count to stay accurate
-          brickCount = 0;
-          for (let rr = 0; rr < rows; rr++)
-            for (let cc = 0; cc < cols; cc++)
-              if (board[rr][cc]) brickCount++;
-          updateUI();
-          if (callback) callback();
-        }
+        brickCount -= deduped.length;
+        updateUI();
+        if (callback) callback();
       }
     });
   }
@@ -477,7 +380,6 @@
       updateUI();
 
       if (cascadeStep >= 2) {
-        // Show combo text near center of matched area
         const midRow = Math.round(marks.reduce((s, m) => s + m.row, 0) / marks.length);
         const midCol = Math.round(marks.reduce((s, m) => s + m.col, 0) / marks.length);
         showComboText(cascadeStep, midRow, midCol);
@@ -500,25 +402,153 @@
       const selBrick = board[selected.row]?.[selected.col];
       if (!selBrick) {
         selected = null;
-        updateSelectionHighlight();
+        renderer.setSelected(null);
       }
     }
 
     checkWin();
   }
 
-  function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
+  // ===== ROW / COLUMN SHIFT (Drag) =====
+
+  // Pre-computed block bounds (locked at drag start, never expand)
+  let dragBlockStart = -1;  // first brick column/row in the block
+  let dragBlockEnd = -1;    // last brick column/row in the block (inclusive)
+
+  // Shift the pre-computed block by one cell in the drag direction.
+  // The block is LOCKED at drag start — new bricks encountered after
+  // shifting are treated as walls and stop the block.
+  function tryShiftOne(brd, anchorRow, anchorCol, dir) {
+    if (dragBlockStart < 0 || dragBlockEnd < 0) return false;
+    const isHorizontal = dir === 'left' || dir === 'right';
+    const size = dragBlockEnd - dragBlockStart + 1;
+
+    if (isHorizontal) {
+      const row = anchorRow;
+      if (dir === 'right') {
+        // Find current position of the block (first brick)
+        let curStart = -1;
+        for (let c = anchorCol; c < cols; c++) {
+          if (brd[row][c] !== null) { curStart = c; break; }
+        }
+        if (curStart < 0) return false;
+        // Check if the cell immediately after the block is empty
+        const afterBlock = curStart + size;
+        if (afterBlock >= cols || brd[row][afterBlock] !== null) return false;
+        // Shift the entire block right by one
+        for (let c = afterBlock; c > curStart; c--) {
+          brd[row][c] = brd[row][c - 1];
+        }
+        brd[row][curStart] = null;
+        return true;
+      } else { // left
+        let curEnd = -1;
+        for (let c = anchorCol; c >= 0; c--) {
+          if (brd[row][c] !== null) { curEnd = c; break; }
+        }
+        if (curEnd < 0) return false;
+        const beforeBlock = curEnd - size;
+        if (beforeBlock < 0 || brd[row][beforeBlock] !== null) return false;
+        for (let c = beforeBlock; c < curEnd; c++) {
+          brd[row][c] = brd[row][c + 1];
+        }
+        brd[row][curEnd] = null;
+        return true;
+      }
+    } else {
+      const col = anchorCol;
+      if (dir === 'down') {
+        let curStart = -1;
+        for (let r = anchorRow; r < rows; r++) {
+          if (brd[r][col] !== null) { curStart = r; break; }
+        }
+        if (curStart < 0) return false;
+        const afterBlock = curStart + size;
+        if (afterBlock >= rows || brd[afterBlock][col] !== null) return false;
+        for (let r = afterBlock; r > curStart; r--) {
+          brd[r][col] = brd[r - 1][col];
+        }
+        brd[curStart][col] = null;
+        return true;
+      } else { // up
+        let curEnd = -1;
+        for (let r = anchorRow; r >= 0; r--) {
+          if (brd[r][col] !== null) { curEnd = r; break; }
+        }
+        if (curEnd < 0) return false;
+        const beforeBlock = curEnd - size;
+        if (beforeBlock < 0 || brd[beforeBlock][col] !== null) return false;
+        for (let r = beforeBlock; r < curEnd; r++) {
+          brd[r][col] = brd[r + 1][col];
+        }
+        brd[curEnd][col] = null;
+        return true;
+      }
+    }
   }
 
-  // ===== ROW / COLUMN SHIFT =====
+  // Count contiguous empty cells after the original block.
+  // The block stops when it hits the next brick or the wall.
+  function countMaxShifts(row, col, dir) {
+    const isHorizontal = dir === 'left' || dir === 'right';
+    if (isHorizontal) {
+      if (dir === 'right') {
+        let cnt = 0;
+        for (let c = dragBlockEnd + 1; c < cols; c++) {
+          if (dragOriginalBoard[row][c] === null) cnt++;
+          else break;
+        }
+        return cnt;
+      } else {
+        let cnt = 0;
+        for (let c = dragBlockStart - 1; c >= 0; c--) {
+          if (dragOriginalBoard[row][c] === null) cnt++;
+          else break;
+        }
+        return cnt;
+      }
+    } else {
+      if (dir === 'down') {
+        let cnt = 0;
+        for (let r = dragBlockEnd + 1; r < rows; r++) {
+          if (dragOriginalBoard[r][col] === null) cnt++;
+          else break;
+        }
+        return cnt;
+      } else {
+        let cnt = 0;
+        for (let r = dragBlockStart - 1; r >= 0; r--) {
+          if (dragOriginalBoard[r][col] === null) cnt++;
+          else break;
+        }
+        return cnt;
+      }
+    }
+  }
+
+
   function oppositeDir(dir) {
     const map = { left: 'right', right: 'left', up: 'down', down: 'up' };
     return map[dir];
   }
 
   function deepCopyBoard() {
-    return board.map(r => r.map(cell => cell ? { type: cell.type, id: cell.id } : null));
+    // structuredClone is ~3x faster than map-of-map for nested arrays
+    if (typeof structuredClone !== 'undefined') {
+      return structuredClone(board);
+    }
+    // Fallback for ancient browsers
+    const copy = new Array(rows);
+    for (let r = 0; r < rows; r++) {
+      const srcRow = board[r];
+      const dstRow = new Array(cols);
+      for (let c = 0; c < cols; c++) {
+        const cell = srcRow[c];
+        dstRow[c] = cell ? { type: cell.type, id: cell.id } : null;
+      }
+      copy[r] = dstRow;
+    }
+    return copy;
   }
 
   function restoreBoard(saved) {
@@ -527,163 +557,235 @@
         board[r][c] = saved[r][c];
   }
 
-  // Full DOM rebuild — used during drag (transitions disabled by #board.dragging)
-  function renderBoardInstant() {
-    boardEl.innerHTML = '';
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const brick = board[r][c];
-        if (!brick) continue;
-        const el = createBrickEl(brick, r, c);
-        boardEl.appendChild(el);
+  // Bricks in the locked block (computed once at drag start).
+  // Returns array of {row, col} objects for fast iteration.
+  function computeDragMovableSet(anchorRow, anchorCol, dir) {
+    const cells = [];
+    if (dragBlockStart < 0) return cells;
+    const isHorizontal = dir === 'left' || dir === 'right';
+    if (isHorizontal) {
+      for (let c = dragBlockStart; c <= dragBlockEnd; c++) {
+        if (dragOriginalBoard[anchorRow][c]) cells.push({ row: anchorRow, col: c });
+      }
+    } else {
+      for (let r = dragBlockStart; r <= dragBlockEnd; r++) {
+        if (dragOriginalBoard[r][anchorCol]) cells.push({ row: r, col: anchorCol });
+      }
+    }
+    return cells;
+  }
+
+  // Compute the locked block bounds from the original board.
+  // This block never expands — new bricks encountered after shifting are walls.
+  function computeBlockBounds(anchorRow, anchorCol, dir) {
+    const isHorizontal = dir === 'left' || dir === 'right';
+    if (isHorizontal) {
+      const row = anchorRow;
+      // Find first brick in drag direction from anchor
+      let firstBrick = -1;
+      if (dir === 'right') {
+        for (let c = anchorCol; c < cols; c++) {
+          if (dragOriginalBoard[row][c] !== null) { firstBrick = c; break; }
+        }
+        if (firstBrick < 0) return;
+        dragBlockStart = firstBrick;
+        // Find contiguous bricks (until gap or wall)
+        let last = firstBrick;
+        for (let c = firstBrick + 1; c < cols; c++) {
+          if (dragOriginalBoard[row][c] !== null) last = c;
+          else break;
+        }
+        dragBlockEnd = last;
+      } else {
+        for (let c = anchorCol; c >= 0; c--) {
+          if (dragOriginalBoard[row][c] !== null) { firstBrick = c; break; }
+        }
+        if (firstBrick < 0) return;
+        dragBlockEnd = firstBrick;
+        let first = firstBrick;
+        for (let c = firstBrick - 1; c >= 0; c--) {
+          if (dragOriginalBoard[row][c] !== null) first = c;
+          else break;
+        }
+        dragBlockStart = first;
+      }
+    } else {
+      const col = anchorCol;
+      if (dir === 'down') {
+        let firstBrick = -1;
+        for (let r = anchorRow; r < rows; r++) {
+          if (dragOriginalBoard[r][col] !== null) { firstBrick = r; break; }
+        }
+        if (firstBrick < 0) return;
+        dragBlockStart = firstBrick;
+        let last = firstBrick;
+        for (let r = firstBrick + 1; r < rows; r++) {
+          if (dragOriginalBoard[r][col] !== null) last = r;
+          else break;
+        }
+        dragBlockEnd = last;
+      } else {
+        let firstBrick = -1;
+        for (let r = anchorRow; r >= 0; r--) {
+          if (dragOriginalBoard[r][col] !== null) { firstBrick = r; break; }
+        }
+        if (firstBrick < 0) return;
+        dragBlockEnd = firstBrick;
+        let first = firstBrick;
+        for (let r = firstBrick - 1; r >= 0; r--) {
+          if (dragOriginalBoard[r][col] !== null) first = r;
+          else break;
+        }
+        dragBlockStart = first;
       }
     }
   }
-
-  // === Drag state ===
-  let dragEmptyPos = -1;  // Current position of the empty cell being shifted
 
   function startDrag(row, col, dir) {
     dragOriginalBoard = deepCopyBoard();
     dragAppliedShift = 0;
-    dragEmptyPos = -1;
+    dragAppliedFrac = 0;
+    _cachedMovedKeys = null;
+    dragBlockStart = -1;
+    dragBlockEnd = -1;
 
-    // Find the first empty cell in the drag direction
-    if (dir === 'right') {
-      for (let c = col + 1; c < cols; c++) {
-        if (board[row][c] === null) { dragEmptyPos = c; break; }
-      }
-      dragMaxForward = dragEmptyPos >= 0 ? dragEmptyPos - col : 0;
-    } else if (dir === 'left') {
-      for (let c = col - 1; c >= 0; c--) {
-        if (board[row][c] === null) { dragEmptyPos = c; break; }
-      }
-      dragMaxForward = dragEmptyPos >= 0 ? col - dragEmptyPos : 0;
-    } else if (dir === 'down') {
-      for (let r = row + 1; r < rows; r++) {
-        if (board[r][col] === null) { dragEmptyPos = r; break; }
-      }
-      dragMaxForward = dragEmptyPos >= 0 ? dragEmptyPos - row : 0;
-    } else if (dir === 'up') {
-      for (let r = row - 1; r >= 0; r--) {
-        if (board[r][col] === null) { dragEmptyPos = r; break; }
-      }
-      dragMaxForward = dragEmptyPos >= 0 ? row - dragEmptyPos : 0;
+    // Compute locked block bounds from original board
+    computeBlockBounds(row, col, dir);
+    // Count empty cells on both sides of the block
+    if (dragBlockStart >= 0) {
+      dragMaxForward = countMaxShifts(row, col, dir);
+      dragMaxBackward = countMaxShifts(row, col, oppositeDir(dir));
+    } else {
+      dragMaxForward = 0;
+      dragMaxBackward = 0;
     }
 
-    boardEl.classList.add('dragging');
+    // Pre-compute which bricks participate in this drag (constant set)
+    dragMovableOrigKeys = computeDragMovableSet(row, col, dir);
+
+    // Set renderer drag state
+    renderer.setDragging(true);
+    const isHorizontal = dir === 'left' || dir === 'right';
+    renderer.setDragVisual(
+      isHorizontal ? 'col' : 'row',
+      isHorizontal ? row : col,
+      0,
+      dir === 'right' || dir === 'down' ? 1 : -1
+    );
   }
+
+  // Cache for performance: only recompute when intShift changes
+  let _cachedMovedKeys = null;
 
   // Apply N net shifts from the original board state.
-  // Restores original → applies all shifts to data model → one batched DOM render.
+  // desiredShift can be fractional (e.g. 2.7) for smooth sub-cell pixel offset.
   function applyDragShifts(anchorRow, anchorCol, dir, desiredShift) {
-    if (desiredShift === dragAppliedShift) return;
+    const intShift = Math.floor(desiredShift);
+    const frac = desiredShift - intShift;
+
+    // Skip if nothing changed
+    if (intShift === dragAppliedShift && frac === dragAppliedFrac) return;
 
     const isHorizontal = dir === 'left' || dir === 'right';
-    restoreBoard(dragOriginalBoard);
+    const dirSign = (dir === 'right' || dir === 'down') ? 1 : -1;
 
-    // Recompute initial empty position from restored board
-    let ep = -1;
-    if (isHorizontal) {
-      if (dir === 'right') {
-        for (let c = anchorCol + 1; c < cols; c++) {
-          if (board[anchorRow][c] === null) { ep = c; break; }
+    // Expensive: only rebuild board data when integer shift changes
+    if (intShift !== dragAppliedShift) {
+      restoreBoard(dragOriginalBoard);
+
+      if (intShift >= 0) {
+        // Shift forward in the drag direction
+        const steps = Math.min(intShift, dragMaxForward);
+        for (let i = 0; i < steps; i++) {
+          tryShiftOne(board, anchorRow, anchorCol, dir);
         }
       } else {
-        for (let c = anchorCol - 1; c >= 0; c--) {
-          if (board[anchorRow][c] === null) { ep = c; break; }
+        // Shift backward (opposite direction)
+        const revDir = oppositeDir(dir);
+        const steps = Math.min(-intShift, dragMaxBackward);
+        for (let i = 0; i < steps; i++) {
+          tryShiftOne(board, anchorRow, anchorCol, revDir);
         }
       }
-    } else {
-      if (dir === 'down') {
-        for (let r = anchorRow + 1; r < rows; r++) {
-          if (board[r][anchorCol] === null) { ep = r; break; }
+
+      // Recompute movedKeys for all bricks in the block
+      _cachedMovedKeys = new Set();
+      if (dragMovableOrigKeys) {
+        let dCol = 0, dRow = 0;
+        if (isHorizontal) dCol = (dir === 'right') ? intShift : -intShift;
+        else              dRow = (dir === 'down')  ? intShift : -intShift;
+        for (const cell of dragMovableOrigKeys) {
+          const cr = cell.row + dRow, cc = cell.col + dCol;
+          if (board[cr]?.[cc]) _cachedMovedKeys.add(cr + ',' + cc);
         }
-      } else {
-        for (let r = anchorRow - 1; r >= 0; r--) {
-          if (board[r][anchorCol] === null) { ep = r; break; }
+      }
+
+      // DOM update only on integer shift change
+      updateUI();
+    }
+
+    // Ensure movedKeys is always set — even on the first frame before any
+    // integer shift has occurred. Without this, bricks won't visually move
+    // until the finger has dragged more than a full cell width.
+    if (!_cachedMovedKeys && dragMovableOrigKeys) {
+      _cachedMovedKeys = new Set();
+      for (const cell of dragMovableOrigKeys) {
+        if (board[cell.row]?.[cell.col]) {
+          _cachedMovedKeys.add(cell.row + ',' + cell.col);
         }
       }
     }
 
-    if (ep < 0) { dragAppliedShift = desiredShift; return; }
+    // Cheap: only update pixel offset and moved cells reference every event
+    const cellSize = renderer.cellSize;
+    renderer.setDragVisual(
+      isHorizontal ? 'col' : 'row',
+      isHorizontal ? anchorRow : anchorCol,
+      frac * cellSize * dirSign,
+      dirSign
+    );
+    renderer.setDragMovedCells(_cachedMovedKeys);
 
-    // Apply desiredShift steps to data model only, tracking empty position
-    const steps = Math.min(desiredShift, dragMaxForward);
-    for (let i = 0; i < steps; i++) {
-      if (isHorizontal) {
-        if (dir === 'right') {
-          if (ep <= 0 || board[anchorRow][ep - 1] === null) break;
-          board[anchorRow][ep] = board[anchorRow][ep - 1];
-          board[anchorRow][ep - 1] = null;
-          ep--;
-        } else {
-          if (ep >= cols - 1 || board[anchorRow][ep + 1] === null) break;
-          board[anchorRow][ep] = board[anchorRow][ep + 1];
-          board[anchorRow][ep + 1] = null;
-          ep++;
-        }
-      } else {
-        if (dir === 'down') {
-          if (ep <= 0 || board[ep - 1][anchorCol] === null) break;
-          board[ep][anchorCol] = board[ep - 1][anchorCol];
-          board[ep - 1][anchorCol] = null;
-          ep--;
-        } else {
-          if (ep >= rows - 1 || board[ep + 1][anchorCol] === null) break;
-          board[ep][anchorCol] = board[ep + 1][anchorCol];
-          board[ep + 1][anchorCol] = null;
-          ep++;
-        }
-      }
-    }
-
-    // Single batched DOM render — instant because #board.dragging disables transitions
-    renderBoardInstant();
-
-    dragAppliedShift = desiredShift;
-    updateUI();
+    dragAppliedShift = intShift;
+    dragAppliedFrac = frac;
   }
 
-  // Check if any of the given bricks can form a match
+  // Check if any moved brick can form a match. Only returns ONE pair
+  // (two bricks max). Horizontal priority over vertical.
   function checkMovedBricksForMatches(movedBricks) {
-    const matched = new Set();
     for (const { row, col } of movedBricks) {
       const b = board[row]?.[col];
       if (!b) continue;
+      // Horizontal first
       for (let c = 0; c < cols; c++) {
         if (c === col) continue;
         if (canFormMatch(row, col, row, c)) {
-          matched.add(row + ',' + col);
-          matched.add(row + ',' + c);
+          return [{ row, col }, { row, col: c }];
         }
       }
+      // Then vertical
       for (let r = 0; r < rows; r++) {
         if (r === row) continue;
         if (canFormMatch(row, col, r, col)) {
-          matched.add(row + ',' + col);
-          matched.add(r + ',' + col);
+          return [{ row, col }, { row: r, col }];
         }
       }
     }
-    return [...matched].map(k => {
-      const [r, c] = k.split(',').map(Number);
-      return { row: r, col: c };
-    });
+    return [];
   }
 
-  // End drag: enable transitions, check matches → eliminate or rebound
+  // End drag: check matches → eliminate or snap back instantly
   function endDrag(row, col, dir) {
-    boardEl.classList.remove('dragging');
+    renderer.clearDragState();
 
     if (dragAppliedShift === 0) {
       dragOriginalBoard = null;
-      dragEmptyPos = -1;
+      dragAppliedFrac = 0;
       return false;
     }
 
-    isAnimating = true;
     selected = null;
+    renderer.setSelected(null);
 
     // Only check bricks that actually changed position
     const movedBricks = [];
@@ -710,6 +812,7 @@
 
     if (matches.length > 0) {
       // Valid shift — eliminate matching pairs
+      isAnimating = true;
       score += matches.length * 10;
       updateUI();
       eliminateBricks(matches, () => {
@@ -718,30 +821,14 @@
         checkWin();
       });
     } else {
-      // No matches — rebound with spring animation
+      // No matches — instant snap back, no animation
       restoreBoard(dragOriginalBoard);
-      // Add spring transition to all current brick elements
-      const els = boardEl.querySelectorAll('.brick');
-      els.forEach(el => el.classList.add('rebound'));
-      // Move DOM elements back to original positions (spring animation plays)
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const b = board[r][c];
-          if (b) updateBrickPosition(b, r, c);
-        }
-      }
       updateUI();
-      setTimeout(() => {
-        const rebEls = boardEl.querySelectorAll('.brick.rebound');
-        rebEls.forEach(el => el.classList.remove('rebound'));
-        isAnimating = false;
-        updateUI();
-      }, 380);
     }
 
     dragOriginalBoard = null;
-    dragEmptyPos = -1;
     dragAppliedShift = 0;
+    dragAppliedFrac = 0;
     return true;
   }
 
@@ -750,8 +837,16 @@
     if (hintActive) clearHint();
     hintActive = true;
 
-    const els = boardEl.querySelectorAll(`.brick[data-type="${brickType}"]`);
-    els.forEach(el => el.classList.add('hint'));
+    // Collect all cells with matching brick type
+    const cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (board[r][c] && board[r][c].type === brickType) {
+          cells.push({ row: r, col: c });
+        }
+      }
+    }
+    renderer.showHint(cells);
 
     setTimeout(() => {
       clearHint();
@@ -760,8 +855,7 @@
 
   function clearHint() {
     hintActive = false;
-    const els = boardEl.querySelectorAll('.brick.hint');
-    els.forEach(el => el.classList.remove('hint'));
+    renderer.clearHint();
   }
 
   // ===== SHUFFLE =====
@@ -769,6 +863,7 @@
     if (isAnimating) return;
     clearHint();
     selected = null;
+    renderer.setSelected(null);
 
     // Collect all bricks
     const bricks = [];
@@ -783,21 +878,21 @@
     }
 
     // Shuffle brick data
-    const shuffled = shuffle(bricks);
+    const shuffledBricks = shuffle(bricks);
 
     // Ensure even counts after shuffle
     const counts = new Array(FRUITS.length).fill(0);
-    shuffled.forEach(b => counts[b.type]++);
+    shuffledBricks.forEach(b => counts[b.type]++);
     const oddTypes = [];
     counts.forEach((cnt, i) => { if (cnt % 2 !== 0) oddTypes.push(i); });
     for (let i = 0; i < oddTypes.length - 1; i += 2) {
-      const idx = shuffled.findIndex(b => b.type === oddTypes[i]);
-      if (idx >= 0) shuffled[idx].type = oddTypes[i + 1];
+      const idx = shuffledBricks.findIndex(b => b.type === oddTypes[i]);
+      if (idx >= 0) shuffledBricks[idx].type = oddTypes[i + 1];
     }
 
     // Redistribute
     for (let i = 0; i < positions.length; i++) {
-      board[positions[i].r][positions[i].c] = shuffled[i];
+      board[positions[i].r][positions[i].c] = shuffledBricks[i];
     }
 
     renderBoard();
@@ -818,34 +913,24 @@
 
   // ===== COMBO TEXT =====
   function showComboText(comboNum, row, col) {
-    const el = document.createElement('div');
-    el.className = 'combo-float';
-    el.textContent = `${comboNum}连击!`;
-    el.style.top  = (row * cellSize + cellSize / 2) + 'px';
-    el.style.left = (col * cellSize + cellSize / 2) + 'px';
-    boardEl.appendChild(el);
-
-    el.addEventListener('animationend', () => {
-      el.remove();
+    renderer.addAnimation({
+      type: 'comboText',
+      duration: 1000,
+      data: { text: `${comboNum}连击!`, row, col }
     });
   }
 
   // ===== EVENT HANDLERS =====
   function getCellFromPoint(x, y) {
-    const rect = boardEl.getBoundingClientRect();
-    const relX = x - rect.left;
-    const relY = y - rect.top;
-    const col = Math.floor(relX / cellSize);
-    const row = Math.floor(relY / cellSize);
-    if (row < 0 || row >= rows || col < 0 || col >= cols) return null;
-    return { row, col };
+    return renderer.getCellFromPoint(x, y);
   }
 
   function handleTouchStart(e) {
     if (isAnimating) return;
-    if (e.target === boardEl || e.target.closest('.brick')) {
-      e.preventDefault();
-    }
+    // If already dragging (multi-touch), ignore new finger down
+    if (dragMode) return;
+    // Prevent default on the canvas to avoid scrolling
+    e.preventDefault();
 
     const touch = e.touches[0];
     touchStartPos = { x: touch.clientX, y: touch.clientY };
@@ -876,16 +961,21 @@
     const dy = touch.clientY - touchStartPos.y;
     const dist = Math.sqrt(dx * dx + dy * dy);
 
-    // Cancel long-press on any significant movement
-    if (dist > 8 && hintTimer) {
+    // Cancel long-press immediately on any movement
+    if (dist > 2 && hintTimer) {
       clearTimeout(hintTimer);
       hintTimer = null;
     }
 
-    // Enter drag mode — lock direction once
-    if (!dragMode && !longPressFired && dist > 10 && touchTargetCell
+    // Enter drag mode — lock direction once (only if there's a gap to move into)
+    if (!dragMode && !longPressFired && dist > MOVE_THRESHOLD && touchTargetCell
         && board[touchTargetCell.row]?.[touchTargetCell.col]) {
       dragMode = true;
+      // Clear any selection — drag takes over interaction
+      if (selected) {
+        selected = null;
+        renderer.setSelected(null);
+      }
       dragDirection = Math.abs(dx) >= Math.abs(dy) ? 'horizontal' : 'vertical';
       // Lock the drag direction
       if (dragDirection === 'horizontal') {
@@ -894,23 +984,47 @@
         dragStartDir = dy > 0 ? 'down' : 'up';
       }
       startDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
+      // If no empty cell in drag direction, cancel drag immediately
+      if (dragMaxForward <= 0) {
+        dragMode = false;
+        dragDirection = null;
+        dragStartDir = null;
+        renderer.clearDragState();
+      }
     }
 
     // In drag mode, continuously follow finger (relative to locked direction)
-    if (dragMode) {
-      // Compute offset along the locked drag direction
+    if (dragMode && dragMaxForward > 0) {
+      const cellSize = renderer.cellSize;
+      if (cellSize <= 0) return;
+
+      // Use the finger's absolute position on the drag axis, relative to the
+      // touched brick's center. This eliminates deviation caused by the finger
+      // not being perfectly centered on the brick at touch-down.
+      const rect = renderer.canvas.getBoundingClientRect();
+      const wall = renderer.wallThickness;
+
       let primaryOffset;
-      if (dragStartDir === 'right') primaryOffset = dx;
-      else if (dragStartDir === 'left') primaryOffset = -dx;
-      else if (dragStartDir === 'down') primaryOffset = dy;
-      else primaryOffset = -dy; // 'up'
-
-      const netShift = Math.round(primaryOffset / cellSize);
-      const clamped = Math.max(0, Math.min(netShift, dragMaxForward));
-
-      if (clamped !== dragAppliedShift) {
-        applyDragShifts(touchTargetCell.row, touchTargetCell.col, dragStartDir, clamped);
+      if (dragDirection === 'horizontal') {
+        const fingerX = touch.clientX - rect.left - wall;
+        const brickOriginX = wall + touchTargetCell.col * cellSize + cellSize / 2;
+        primaryOffset = (dragStartDir === 'right')
+          ? fingerX - brickOriginX
+          : brickOriginX - fingerX;
+      } else {
+        const fingerY = touch.clientY - rect.top - wall;
+        const brickOriginY = wall + touchTargetCell.row * cellSize + cellSize / 2;
+        primaryOffset = (dragStartDir === 'down')
+          ? fingerY - brickOriginY
+          : brickOriginY - fingerY;
       }
+
+      // Float grid position, clamped to [-dragMaxBackward, dragMaxForward]
+      const rawCells = primaryOffset / cellSize;
+      const clampedCells = Math.max(-dragMaxBackward, Math.min(rawCells, dragMaxForward));
+
+      // Always update (fractional changes drive smooth pixel offset)
+      applyDragShifts(touchTargetCell.row, touchTargetCell.col, dragStartDir, clampedCells);
     }
   }
 
@@ -932,11 +1046,15 @@
 
     if (dragMode) {
       // End drag — check matches, eliminate or rebound
-      endDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
+      const hadShift = endDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
       dragMode = false;
       dragDirection = null;
       dragStartDir = null;
-        return;
+      // If no actual shift occurred (finger barely moved), treat as tap
+      if (!hadShift && elapsed < LONG_PRESS_MS && touchTargetCell) {
+        handleTap(touchTargetCell.row, touchTargetCell.col);
+      }
+      return;
     }
 
     // Not a drag, not a long press → treat as tap
@@ -972,14 +1090,19 @@
     const dy = e.clientY - touchStartPos.y;
     const dist = Math.sqrt(dx * dx + dy * dy);
 
-    if (dist > 5 && hintTimer) {
+    if (dist > 2 && hintTimer) {
       clearTimeout(hintTimer);
       hintTimer = null;
     }
 
-    if (!dragMode && !longPressFired && dist > 10 && touchTargetCell
+    if (!dragMode && !longPressFired && dist > MOVE_THRESHOLD && touchTargetCell
         && board[touchTargetCell.row]?.[touchTargetCell.col]) {
       dragMode = true;
+      // Clear any selection — drag takes over interaction
+      if (selected) {
+        selected = null;
+        renderer.setSelected(null);
+      }
       dragDirection = Math.abs(dx) >= Math.abs(dy) ? 'horizontal' : 'vertical';
       if (dragDirection === 'horizontal') {
         dragStartDir = dx > 0 ? 'right' : 'left';
@@ -987,21 +1110,45 @@
         dragStartDir = dy > 0 ? 'down' : 'up';
       }
       startDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
+      // If no empty cell in drag direction, cancel drag immediately
+      if (dragMaxForward <= 0) {
+        dragMode = false;
+        dragDirection = null;
+        dragStartDir = null;
+        renderer.clearDragState();
+      }
     }
 
-    if (dragMode) {
+    if (dragMode && dragMaxForward > 0) {
+      const cellSize = renderer.cellSize;
+      if (cellSize <= 0) return;
+
+      // Use absolute finger position on the drag axis, relative to the
+      // touched brick's center — eliminates touch-point deviation.
+      const rect = renderer.canvas.getBoundingClientRect();
+      const wall = renderer.wallThickness;
+
       let primaryOffset;
-      if (dragStartDir === 'right') primaryOffset = dx;
-      else if (dragStartDir === 'left') primaryOffset = -dx;
-      else if (dragStartDir === 'down') primaryOffset = dy;
-      else primaryOffset = -dy;
-
-      const netShift = Math.round(primaryOffset / cellSize);
-      const clamped = Math.max(0, Math.min(netShift, dragMaxForward));
-
-      if (clamped !== dragAppliedShift) {
-        applyDragShifts(touchTargetCell.row, touchTargetCell.col, dragStartDir, clamped);
+      if (dragDirection === 'horizontal') {
+        const fingerX = e.clientX - rect.left - wall;
+        const brickOriginX = wall + touchTargetCell.col * cellSize + cellSize / 2;
+        primaryOffset = (dragStartDir === 'right')
+          ? fingerX - brickOriginX
+          : brickOriginX - fingerX;
+      } else {
+        const fingerY = e.clientY - rect.top - wall;
+        const brickOriginY = wall + touchTargetCell.row * cellSize + cellSize / 2;
+        primaryOffset = (dragStartDir === 'down')
+          ? fingerY - brickOriginY
+          : brickOriginY - fingerY;
       }
+
+      // Float grid position, clamped to [-dragMaxBackward, dragMaxForward]
+      const rawCells = primaryOffset / cellSize;
+      const clampedCells = Math.max(-dragMaxBackward, Math.min(rawCells, dragMaxForward));
+
+      // Always update (fractional changes drive smooth pixel offset)
+      applyDragShifts(touchTargetCell.row, touchTargetCell.col, dragStartDir, clampedCells);
     }
   }
 
@@ -1022,25 +1169,19 @@
     touchStartPos = null;
 
     if (dragMode) {
-      endDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
+      const hadShift = endDrag(touchTargetCell.row, touchTargetCell.col, dragStartDir);
       dragMode = false;
       dragDirection = null;
       dragStartDir = null;
-        return;
+      // If no actual shift occurred (finger barely moved), treat as tap
+      if (!hadShift && elapsed < LONG_PRESS_MS && touchTargetCell) {
+        handleTap(touchTargetCell.row, touchTargetCell.col);
+      }
+      return;
     }
 
     if (elapsed < LONG_PRESS_MS && touchTargetCell) {
       handleTap(touchTargetCell.row, touchTargetCell.col);
-    }
-  }
-
-  function updateSelectionHighlight() {
-    // Remove highlight from all bricks, then add to selected
-    const prev = boardEl.querySelector('.brick.selected');
-    if (prev) prev.classList.remove('selected');
-    if (selected) {
-      const el = getBrickEl(selected.row, selected.col);
-      if (el) el.classList.add('selected');
     }
   }
 
@@ -1057,38 +1198,36 @@
     // === Case 1: Tapped on empty cell → deselect ===
     if (!targetBrick) {
       selected = null;
-      updateSelectionHighlight();
+      renderer.setSelected(null);
       return;
     }
 
     // === Case 2: No current selection ===
     if (!selected) {
       selected = { row, col };
-      updateSelectionHighlight();
+      renderer.setSelected(selected);
       return;
     }
 
     // === Case 3: Tapped same brick → deselect ===
     if (selected.row === row && selected.col === col) {
       selected = null;
-      updateSelectionHighlight();
+      renderer.setSelected(null);
       return;
     }
 
     // === Case 4: Try to match ===
     if (canFormMatch(selected.row, selected.col, row, col)) {
       const selRow = selected.row, selCol = selected.col;
-      // Clear selection highlight before elimination animation
-      const prev = boardEl.querySelector('.brick.selected');
-      if (prev) prev.classList.remove('selected');
       selected = null;
+      renderer.setSelected(null);
       performMatch(selRow, selCol, row, col);
       return;
     }
 
     // === Case 5: Can't match → switch selection to new brick ===
     selected = { row, col };
-    updateSelectionHighlight();
+    renderer.setSelected(selected);
   }
 
   // ===== SCREEN MANAGEMENT =====
@@ -1113,15 +1252,28 @@
     diffLabelEl.textContent = `${cfg.cols}×${cfg.rows} ${diff === 'easy' ? '简单' : '困难'}`;
 
     generateBoard();
-    calcCellSize();
-    renderBoard();
+    renderer.setSelected(null);
+    renderer.clearHint();
+    renderer.clearAnimations();
+    renderer.setBoard(board, rows, cols);
     winModal.classList.remove('active');
     showScreen('game-screen');
+    // Render AFTER screen is visible so canvas has proper dimensions
+    renderer.resize();
+    renderer.render();
+    updateUI();
+
+    // Start render loop
+    renderer.start();
   }
 
   // ===== INIT =====
   function init() {
     cacheDom();
+
+    // Create Canvas renderer
+    renderer = new CanvasRenderer(canvasEl, FRUITS);
+    renderer.setBoardArea(boardAreaEl);
 
     // Difficulty buttons
     $$('.diff-btn').forEach(btn => {
@@ -1133,6 +1285,8 @@
 
     // Back button
     $('#back-btn').addEventListener('click', () => {
+      renderer.stop();
+      renderer.clearAnimations();
       showScreen('start-screen');
     });
 
@@ -1147,25 +1301,26 @@
       showScreen('start-screen');
     });
 
-    // Board touch events
-    boardEl.addEventListener('touchstart', handleTouchStart, { passive: false });
-    boardEl.addEventListener('touchmove', handleTouchMove, { passive: false });
-    boardEl.addEventListener('touchend', handleTouchEnd);
-    boardEl.addEventListener('touchcancel', () => {
+    // Canvas touch events
+    canvasEl.addEventListener('touchstart', handleTouchStart, { passive: false });
+    canvasEl.addEventListener('touchmove', handleTouchMove, { passive: false });
+    canvasEl.addEventListener('touchend', handleTouchEnd);
+    canvasEl.addEventListener('touchcancel', () => {
       if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
       longPressFired = false;
     });
 
-    // Board mouse events (desktop)
-    boardEl.addEventListener('mousedown', handleMouseDown);
+    // Canvas mouse events (desktop)
+    canvasEl.addEventListener('mousedown', handleMouseDown);
     document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', handleMouseUp);
 
     // Handle orientation change
     window.addEventListener('orientationchange', () => {
       setTimeout(() => {
-        if (!isAnimating && document.getElementById('game-screen').classList.contains('active')) {
-          renderBoard();
+        if (document.getElementById('game-screen').classList.contains('active')) {
+          renderer.resize();
+          renderer.render();
         }
       }, 400);
     });
@@ -1175,8 +1330,9 @@
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimeout);
       resizeTimeout = setTimeout(() => {
-        if (!isAnimating && document.getElementById('game-screen').classList.contains('active')) {
-          renderBoard();
+        if (document.getElementById('game-screen').classList.contains('active')) {
+          renderer.resize();
+          renderer.render();
         }
       }, 300);
     });

@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+/* ---- Theme ---- */
+@theme {
+  --font-sans: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  --color-surface: #0d0d1a;
+  --color-surface2: #1a1a2e;
+  --color-surface3: #16213e;
+  --color-gold: #ffd200;
+  --color-gold-dark: #f7971e;
+  --color-green-start: #43e97b;
+  --color-green-end: #38f9d7;
+  --color-red-start: #f5576c;
+  --color-red-end: #ff6b35;
+}
+
+/* ---- Base ---- */
+html, body {
+  @apply w-full min-h-full bg-surface text-gray-100 font-sans antialiased;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+/* ---- Loading bounce ---- */
+@keyframes bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+.animate-bounce-custom { animation: bounce 0.8s ease infinite; }
+
+/* ---- Canvas board ---- */
+.board-area canvas { display: block; }
+
+/* ---- Gradients (Tailwind can't express these cleanly inline) ---- */
+.bg-hub {
+  background: linear-gradient(180deg, #0d0d1a 0%, #1a1a2e 40%, #16213e 100%);
+}
+.bg-start-screen {
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+}
+.bg-win-modal {
+  background: linear-gradient(135deg, #16213e, #1a1a2e);
+}
+.text-gradient-gold {
+  background: linear-gradient(135deg, #f7971e 0%, #ffd200 50%, #fff 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.text-gradient-gold-simple {
+  background: linear-gradient(135deg, #f7971e, #ffd200);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.btn-gold {
+  background: linear-gradient(135deg, #f7971e, #ffd200);
+}
+.btn-green {
+  background: linear-gradient(135deg, #43e97b, #38f9d7);
+}
+.btn-red {
+  background: linear-gradient(135deg, #f5576c, #ff6b35);
+}
+
+/* ---- Game header (safe-area) ---- */
+.game-header-safe {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
